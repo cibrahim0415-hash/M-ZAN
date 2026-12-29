@@ -1,0 +1,6 @@
+{
+  "name": "MİZAN — Katılım Bankası Oyunu",
+  "description": "Faizsiz ticaret bankacılığı, ihale yönetimi, gayrimenkul geliştirme, müşteri memnuniyeti ve hukuki denetim simülasyonu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
