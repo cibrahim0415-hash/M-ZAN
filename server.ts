@@ -264,28 +264,29 @@ async function startServer() {
     });
   });
 
-  // SHA-256 digest of default preview VIP code (never stored in client bundle or plaintext)
-  const DEFAULT_VIP_DIGEST_HEX =
-    'e6bde486399da38c4634561ad33ad4a509437e0f581dd50efca699eb60939831';
-
   app.post('/api/vip/verify', (req, res) => {
     const rawCode = req.body && typeof req.body === 'object' ? (req.body as { code?: unknown }).code : '';
     if (typeof rawCode !== 'string') {
-      res.status(400).json({ ok: false, error: 'Lütfen geçerli bir erişim kodu girin.' });
+      res.status(400).json({ ok: false, error: 'Lütfen geçerli bir güvenlik kodu girin.' });
       return;
     }
     const normalized = rawCode.trim().toUpperCase();
     if (!normalized || normalized.length > 64) {
-      res.status(400).json({ ok: false, error: 'Erişim kodu boş olamaz (en fazla 64 karakter).' });
+      res.status(400).json({ ok: false, error: 'Güvenlik kodu boş olamaz.' });
+      return;
+    }
+
+    const envCode = (process.env.VIP_ACCESS_CODE || '').trim().toUpperCase();
+    if (!envCode || envCode === 'MY_VIP_ACCESS_CODE') {
+      res.status(403).json({
+        ok: false,
+        error: 'Güvenlik kodu doğrulaması şu anda kapalı.',
+      });
       return;
     }
 
     const inputDigest = crypto.createHash('sha256').update(normalized).digest();
-    const envCode = (process.env.VIP_ACCESS_CODE || '').trim().toUpperCase();
-    const expectedDigest =
-      envCode && envCode !== 'MY_VIP_ACCESS_CODE'
-        ? crypto.createHash('sha256').update(envCode).digest()
-        : Buffer.from(DEFAULT_VIP_DIGEST_HEX, 'hex');
+    const expectedDigest = crypto.createHash('sha256').update(envCode).digest();
 
     const matches =
       inputDigest.length === expectedDigest.length &&
@@ -294,7 +295,7 @@ async function startServer() {
     if (!matches) {
       res.status(403).json({
         ok: false,
-        error: 'Geçersiz erişim kodu. Admin onayı veya geçerli VIP kodu gereklidir.',
+        error: 'Geçersiz güvenlik kodu.',
       });
       return;
     }

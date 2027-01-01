@@ -61,13 +61,11 @@ interface TitleScreenProps {
   onToggleServer: () => void;
   onSubmitAuthAndStart: () => void;
   onGoogleLogin: () => void;
-  onAppleLogin?: () => void;
   onLogoutAccount: () => void;
   onOpenGuide: () => void;
   onOpenTour: () => void;
   onOpenFeedback?: () => void;
   googleLoading?: boolean;
-  appleLoading?: boolean;
   playMode?: PlayMode;
   onPlayModeChange?: (mode: PlayMode) => void;
 }
@@ -87,7 +85,6 @@ export function TitleScreen({
   passwordInput,
   authLoading,
   googleLoading = false,
-  appleLoading = false,
   authError,
   authNotice = null,
   resetLoading = false,
@@ -105,7 +102,6 @@ export function TitleScreen({
   onToggleServer,
   onSubmitAuthAndStart,
   onGoogleLogin,
-  onAppleLogin,
   onLogoutAccount,
   onOpenGuide,
   onOpenTour,
@@ -404,14 +400,6 @@ export function TitleScreen({
                             Google Doğrulamalı
                           </span>
                         )}
-                        {accountSession.authProvider === 'apple' && (
-                          <span
-                            data-testid="title-apple-auth-badge"
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-200/15 border border-white/30 text-slate-100 text-[10px] font-bold"
-                          >
-                            iCloud / Apple Doğrulamalı
-                          </span>
-                        )}
                         {isPremium && (
                           <span
                             data-testid="title-vip-active-badge"
@@ -432,7 +420,6 @@ export function TitleScreen({
                   </div>
                   <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
                     {accountSession.authProvider !== 'google' &&
-                      accountSession.authProvider !== 'apple' &&
                       onChangePassword && (
                       <button
                         type="button"
@@ -461,7 +448,6 @@ export function TitleScreen({
 
                 {showChangePassword &&
                   accountSession.authProvider !== 'google' &&
-                  accountSession.authProvider !== 'apple' &&
                   onChangePassword && (
                     <div
                       data-testid="auth-change-password-panel"
@@ -556,10 +542,10 @@ export function TitleScreen({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-bold text-white">
-                      Hesap Açılışı &amp; Google / iCloud / Şifreli Giriş
+                      Hesap Açılışı &amp; Google / Şifreli Giriş
                     </div>
                     <div className="text-[11px] text-slate-300">
-                      Google, iCloud / Apple ya da e-posta &amp; şifre ile her cihazdan giriş yapın.
+                      Google ya da e-posta &amp; şifre ile iPhone, Android ve bilgisayardan giriş yapın.
                     </div>
                   </div>
 
@@ -593,13 +579,13 @@ export function TitleScreen({
                   </div>
                 </div>
 
-                {/* Google & iCloud / Apple Sign-In Options */}
+                {/* Google Sign-In Option */}
                 <div className="space-y-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
                     <button
                       type="button"
                       data-testid="auth-google-btn"
-                      disabled={authLoading || googleLoading || appleLoading}
+                      disabled={authLoading || googleLoading}
                       onClick={onGoogleLogin}
                       className="game-btn-3d w-full px-3.5 py-2.5 rounded-xl border border-white/25 border-b-4 border-b-slate-300 bg-white hover:bg-slate-100 text-slate-900 text-xs sm:text-sm font-bold disabled:opacity-55 cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
                     >
@@ -629,27 +615,6 @@ export function TitleScreen({
                         {googleLoading ? 'Google Açılıyor...' : 'Google ile Giriş'}
                       </span>
                     </button>
-
-                    {onAppleLogin && (
-                      <button
-                        type="button"
-                        data-testid="auth-apple-btn"
-                        disabled={authLoading || googleLoading || appleLoading}
-                        onClick={onAppleLogin}
-                        className="game-btn-3d w-full px-3.5 py-2.5 rounded-xl border border-white/25 border-b-4 border-b-black bg-[#0B0D12] hover:bg-[#161922] text-white text-xs sm:text-sm font-bold disabled:opacity-55 cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
-                      >
-                        <svg
-                          viewBox="0 0 24 24"
-                          className="w-4 h-4 shrink-0 fill-current"
-                          aria-hidden="true"
-                        >
-                          <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
-                        </svg>
-                        <span>
-                          {appleLoading ? 'iCloud Açılıyor...' : 'iCloud / Apple ile Giriş'}
-                        </span>
-                      </button>
-                    )}
                   </div>
 
                   <div className="flex items-center gap-2 text-[11px] text-slate-400">

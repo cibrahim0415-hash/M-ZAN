@@ -5,16 +5,18 @@ import {
   deleteUser,
   EmailAuthProvider,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
-  OAuthProvider,
   reauthenticateWithCredential,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updatePassword,
   verifyPasswordResetCode,
   type Auth,
+  type UserCredential,
 } from 'firebase/auth';
 import {
   get,
@@ -1166,20 +1168,6 @@ export async function loginEmailAccount(params: {
           'Bu hesap Google ile oluşturulmuş. Lütfen aşağıdaki "Google ile Giriş Yap" butonunu kullanarak Google şifrenizle giriş yapın.',
       };
     }
-    if (!storedHash && record.authProvider === 'apple') {
-      return {
-        ok: false,
-        error:
-          'Bu hesap Apple / iCloud ile oluşturulmuş. Lütfen aşağıdaki "iCloud / Apple ile Giriş Yap" butonunu kullanın.',
-      };
-    }
-    if (!storedHash && record.authProvider === 'apple') {
-      return {
-        ok: false,
-        error:
-          'Bu hesap Apple / iCloud ile oluşturulmuş. Lütfen aşağıdaki "iCloud / Apple ile Giriş Yap" butonunu kullanın.',
-      };
-    }
 
     // 1) Try Firebase Auth sign-in first so users who reset their password via Firebase email link get right in
     const auth = getFirebaseAuthInstance();
@@ -1433,20 +1421,6 @@ export async function requestPasswordResetEmail(
           ok: false,
           error:
             'Bu hesap Google ile oluşturulmuş. Şifre sıfırlama yerine "Google ile Giriş Yap" butonunu kullanın.',
-        };
-      }
-      if (record.authProvider === 'apple' && !hasPasswordHash) {
-        return {
-          ok: false,
-          error:
-            'Bu hesap Apple / iCloud ile oluşturulmuş. Şifre sıfırlama yerine "iCloud / Apple ile Giriş Yap" butonunu kullanın.',
-        };
-      }
-      if (record.authProvider === 'apple' && !hasPasswordHash) {
-        return {
-          ok: false,
-          error:
-            'Bu hesap Apple / iCloud ile oluşturulmuş. Şifre sıfırlama yerine "iCloud / Apple ile Giriş Yap" butonunu kullanın.',
         };
       }
       if (authObj.firebaseAuthLinked !== true) {
@@ -1826,6 +1800,31 @@ export async function changeAccountPassword(params: {
   }
 }
 
+export type GoogleLoginResult =
+  | {
+      ok: true;
+      session: AuthAccountSession;
+      remotePlayer: PlayerSavedPayload | null;
+      isNewAccount: boolean;
+    }
+  | { ok: false; error: string; redirecting?: boolean };
+
+function isInsideIframe(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function buildGoogleProvider(): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  provider.addScope('email');
+  provider.addScope('profile');
+  provider.setCustomParameters({ prompt: 'select_account' });
+  return provider;
+}
+
 function mapGoogleAuthError(err: unknown): string {
   const code =
     typeof err === 'object' && err !== null && 'code' in err
@@ -1835,83 +1834,106 @@ function mapGoogleAuthError(err: unknown): string {
     typeof window !== 'undefined' ? window.location.hostname : 'bu alan adı';
 
   if (code === 'auth/popup-closed-by-user') {
-    return 'Google giriş penceresi kapatıldı. Giriş yapmak için Google hesabınızı seçip Google şifrenizle onaylayın.';
+    return 'Google giriş penceresi kapatıldı. Giriş yapmak için Google hesabınızı seçip onaylayın.';
   }
   if (code === 'auth/cancelled-popup-request') {
     return 'Önceki Google giriş penceresi iptal edildi. Lütfen tekrar deneyin.';
   }
   if (code === 'auth/popup-blocked') {
-    return 'Tarayıcı açılır pencereyi engelledi. Lütfen açılır pencereye (popup) izin verip tekrar deneyin.';
+    return 'Tarayıcı açılır pencereyi engelledi. Lütfen açılır pencereye izin verin veya oyunu yeni sekmede açıp tekrar deneyin.';
+  }
+  if (code === 'auth/operation-not-supported-in-this-environment') {
+    return 'Bu tarayıcı penceresi Google girişini doğrudan desteklemiyor. Lütfen oyunu yeni sekmede açıp tekrar deneyin.';
   }
   if (code === 'auth/unauthorized-domain') {
-    return `Bu alan adı (${host}) Firebase Google Auth yetkili alan adlarında kayıtlı değil. Firebase Console > Authentication > Settings > Authorized domains bölümüne "${host}" eklenmelidir.`;
+    return `Bu alan adı (${host}) Firebase yetkili alan adlarında kayıtlı değil. Firebase Console > Authentication > Settings > Authorized domains bölümüne "${host}" eklenmelidir.`;
   }
   if (code === 'auth/operation-not-allowed') {
     return 'Firebase Authentication panelinde Google ile Giriş (Sign-in method > Google) henüz etkinleştirilmemiş. Lütfen Firebase Console üzerinden Google sağlayıcısını açın.';
   }
+  if (
+    code === 'auth/invalid-api-key' ||
+    code === 'auth/api-key-not-valid' ||
+    code === 'auth/api-key-not-valid.-please-pass-a-valid-api-key.'
+  ) {
+    return 'Firebase API anahtarı geçersiz veya kısıtlanmış görünüyor. Lütfen proje yapılandırmasını kontrol edin.';
+  }
   if (code === 'auth/network-request-failed') {
     return 'Google doğrulama sunucusuna bağlanılamadı. İnternet bağlantınızı kontrol edin.';
+  }
+  if (code) {
+    return `Google ile giriş yapılırken bir hata oluştu (${code}). Lütfen tekrar deneyin.`;
   }
   return 'Google ile giriş yapılırken bir hata oluştu. Lütfen tekrar deneyin.';
 }
 
-export async function loginWithGoogleAccount(params: {
-  initialState: GameState;
-}): Promise<
-  | {
-      ok: true;
-      session: AuthAccountSession;
-      remotePlayer: PlayerSavedPayload | null;
-      isNewAccount: boolean;
-    }
-  | { ok: false; error: string }
-> {
-  const auth = getFirebaseAuthInstance();
-  const db = getRtdb();
-  if (!auth || !db) {
+async function finalizeGoogleUserCredential(
+  cred: UserCredential,
+  initialState: GameState
+): Promise<GoogleLoginResult> {
+  const rawEmail =
+    cred.user.email ??
+    cred.user.providerData?.find((p) => p?.email)?.email ??
+    '';
+  const email = normalizeEmail(rawEmail);
+  if (!email || !email.includes('@')) {
     return {
       ok: false,
-      error: 'Firebase kimlik doğrulama servisine ulaşılamadı.',
+      error: 'Google hesabınızdan geçerli bir e-posta adresi alınamadı.',
+    };
+  }
+
+  const safePlayerId = emailToPlayerId(email);
+  const googleUid = sanitizePlayerId(cred.user.uid);
+  const googleDisplayName = cred.user.displayName?.trim().slice(0, 32) || '';
+  const now = Date.now();
+  const deviceInfo = collectDeviceInfoPayload();
+  const lastDeviceSummary = formatDeviceSummary(deviceInfo);
+
+  const fallbackSeededState: GameState =
+    googleDisplayName && initialState.founderName === 'Kurucu Genel Müdür'
+      ? { ...initialState, founderName: googleDisplayName }
+      : initialState;
+
+  const db = getRtdb();
+  if (!db) {
+    return {
+      ok: true,
+      isNewAccount: true,
+      session: {
+        email,
+        playerId: safePlayerId,
+        bankName: fallbackSeededState.bankName,
+        founderName: fallbackSeededState.founderName,
+        loggedInAt: now,
+        isPremium: false,
+        authProvider: 'google',
+        googleUid,
+      },
+      remotePlayer: null,
     };
   }
 
   try {
-    const provider = new GoogleAuthProvider();
-    provider.addScope('email');
-    provider.addScope('profile');
-    provider.setCustomParameters({ prompt: 'select_account' });
-
-    const cred = await signInWithPopup(auth, provider);
-    const rawEmail = cred.user.email ?? '';
-    const email = normalizeEmail(rawEmail);
-    if (!email || !email.includes('@')) {
-      return {
-        ok: false,
-        error: 'Google hesabınızdan geçerli bir e-posta adresi alınamadı.',
-      };
-    }
-
-    const safePlayerId = emailToPlayerId(email);
-    const googleUid = sanitizePlayerId(cred.user.uid);
-    const googleDisplayName = cred.user.displayName?.trim().slice(0, 32) || '';
-    const now = Date.now();
-    const deviceInfo = collectDeviceInfoPayload();
-    const lastDeviceSummary = formatDeviceSummary(deviceInfo);
     const playerRef = ref(db, `players/${safePlayerId}`);
     const existingSnap = await get(playerRef);
 
     if (existingSnap.exists()) {
       const record = existingSnap.val() as Record<string, unknown>;
-      await update(playerRef, {
-        email,
-        accountEmail: email,
-        authProvider: 'google',
-        googleUid,
-        deviceInfo,
-        lastDeviceSummary,
-        lastLoginAt: now,
-        updatedAt: now,
-      });
+      try {
+        await update(playerRef, {
+          email,
+          accountEmail: email,
+          authProvider: 'google',
+          googleUid,
+          deviceInfo,
+          lastDeviceSummary,
+          lastLoginAt: now,
+          updatedAt: now,
+        });
+      } catch {
+        // Keep Google sign-in successful even if RTDB write is restricted
+      }
 
       let userVal: Record<string, unknown> | null = null;
       try {
@@ -1959,11 +1981,11 @@ export async function loginWithGoogleAccount(params: {
       const bankName =
         typeof record.bankName === 'string' && record.bankName
           ? record.bankName
-          : params.initialState.bankName;
+          : initialState.bankName;
       const founderName =
         typeof record.founderName === 'string' && record.founderName
           ? record.founderName
-          : googleDisplayName || params.initialState.founderName;
+          : googleDisplayName || initialState.founderName;
 
       return {
         ok: true,
@@ -1989,43 +2011,45 @@ export async function loginWithGoogleAccount(params: {
       };
     }
 
-    const seededState: GameState =
-      googleDisplayName &&
-      params.initialState.founderName === 'Kurucu Genel Müdür'
-        ? { ...params.initialState, founderName: googleDisplayName }
-        : params.initialState;
-
-    const setupInfo = buildSetupInfoPayload(email, safePlayerId, seededState, now);
+    const setupInfo = buildSetupInfoPayload(
+      email,
+      safePlayerId,
+      fallbackSeededState,
+      now
+    );
     const playerPayload = buildPlayerSyncPayload(
       safePlayerId,
-      seededState,
+      fallbackSeededState,
       now,
       email
     );
 
-    await set(playerRef, {
-      ...playerPayload,
-      setupInfo,
-      deviceInfo,
-      lastDeviceSummary,
-      consentAccepted: true,
-      consentAcceptedAt: now,
-      accountCreatedAt: now,
-      isBanned: false,
-      isPremium: false,
-      authProvider: 'google',
-      googleUid,
-    });
+    try {
+      await set(playerRef, {
+        ...playerPayload,
+        setupInfo,
+        deviceInfo,
+        lastDeviceSummary,
+        consentAccepted: true,
+        consentAcceptedAt: now,
+        accountCreatedAt: now,
+        isBanned: false,
+        isPremium: false,
+        authProvider: 'google',
+        googleUid,
+      });
+    } catch {
+      // Keep Google sign-in successful even if initial RTDB write is restricted
+    }
 
-    // Best-effort sync of users/{safePlayerId} & users/{googleUid}
     for (const targetUid of Array.from(new Set([safePlayerId, googleUid]))) {
       try {
         await update(ref(db, `users/${targetUid}`), {
           playerId: safePlayerId,
           googleUid,
           email,
-          bankName: seededState.bankName,
-          founderName: seededState.founderName,
+          bankName: fallbackSeededState.bankName,
+          founderName: fallbackSeededState.founderName,
           deviceInfo,
           lastDeviceSummary,
           consentAccepted: true,
@@ -2046,8 +2070,8 @@ export async function loginWithGoogleAccount(params: {
       session: {
         email,
         playerId: safePlayerId,
-        bankName: seededState.bankName,
-        founderName: seededState.founderName,
+        bankName: fallbackSeededState.bankName,
+        founderName: fallbackSeededState.founderName,
         loggedInAt: now,
         isPremium: false,
         authProvider: 'google',
@@ -2055,6 +2079,35 @@ export async function loginWithGoogleAccount(params: {
       },
       remotePlayer: null,
     };
+  } catch {
+    return {
+      ok: true,
+      isNewAccount: true,
+      session: {
+        email,
+        playerId: safePlayerId,
+        bankName: fallbackSeededState.bankName,
+        founderName: fallbackSeededState.founderName,
+        loggedInAt: now,
+        isPremium: false,
+        authProvider: 'google',
+        googleUid,
+      },
+      remotePlayer: null,
+    };
+  }
+}
+
+export async function completeGoogleRedirectLogin(params: {
+  initialState: GameState;
+}): Promise<GoogleLoginResult | null> {
+  const auth = getFirebaseAuthInstance();
+  if (!auth) return null;
+
+  try {
+    const cred = await getRedirectResult(auth);
+    if (!cred) return null;
+    return await finalizeGoogleUserCredential(cred, params.initialState);
   } catch (err) {
     return {
       ok: false,
@@ -2063,236 +2116,51 @@ export async function loginWithGoogleAccount(params: {
   }
 }
 
-function mapAppleAuthError(err: unknown): string {
-  const code =
-    err && typeof err === 'object' && 'code' in err
-      ? String((err as { code: unknown }).code)
-      : '';
-  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-    return 'Apple / iCloud giriş penceresi kapatıldı. İsterseniz tekrar deneyebilirsiniz.';
-  }
-  if (code === 'auth/popup-blocked') {
-    return 'Tarayıcı açılır pencereyi engelledi. Lütfen açılır pencere izni verip tekrar deneyin.';
-  }
-  if (code === 'auth/operation-not-allowed') {
-    return 'Apple / iCloud ile giriş şu anda Firebase Console > Authentication > Sign-in method bölümünde etkinleştirilmemiş.';
-  }
-  if (code === 'auth/unauthorized-domain') {
-    return 'Bu alan adı Firebase Authentication yetkili alan adları listesinde ekli değil.';
-  }
-  if (code === 'auth/account-exists-with-different-credential') {
-    return 'Bu e-posta adresi farklı bir giriş yöntemiyle (Google veya E-posta/Şifre) zaten kayıtlı.';
-  }
-  if (code === 'auth/network-request-failed') {
-    return 'İnternet bağlantısı kurulamadı. Lütfen bağlantınızı kontrol edin.';
-  }
-  return 'iCloud / Apple ile giriş yapılırken bir hata oluştu. Lütfen tekrar deneyin.';
-}
-
-export async function loginWithAppleAccount(params: {
+export async function loginWithGoogleAccount(params: {
   initialState: GameState;
-}): Promise<
-  | {
-      ok: true;
-      session: AuthAccountSession;
-      remotePlayer: PlayerSavedPayload | null;
-      isNewAccount: boolean;
-    }
-  | { ok: false; error: string }
-> {
+}): Promise<GoogleLoginResult> {
   const auth = getFirebaseAuthInstance();
-  const db = getRtdb();
-  if (!auth || !db) {
+  if (!auth) {
     return {
       ok: false,
       error: 'Firebase kimlik doğrulama servisine ulaşılamadı.',
     };
   }
 
+  const provider = buildGoogleProvider();
+
   try {
-    const provider = new OAuthProvider('apple.com');
-    provider.addScope('email');
-    provider.addScope('name');
-    provider.setCustomParameters({ locale: 'tr' });
-
     const cred = await signInWithPopup(auth, provider);
-    const appleUid = sanitizePlayerId(cred.user.uid);
-    const rawEmail =
-      cred.user.email ??
-      cred.user.providerData?.find((p) => p?.email)?.email ??
-      '';
-    const normalized = normalizeEmail(rawEmail);
-    const email =
-      normalized && normalized.includes('@')
-        ? normalized
-        : `${appleUid.toLowerCase()}@privaterelay.appleid.local`;
-
-    const safePlayerId = emailToPlayerId(email);
-    const appleDisplayName = cred.user.displayName?.trim().slice(0, 32) || '';
-    const now = Date.now();
-    const deviceInfo = collectDeviceInfoPayload();
-    const lastDeviceSummary = formatDeviceSummary(deviceInfo);
-    const playerRef = ref(db, `players/${safePlayerId}`);
-    const existingSnap = await get(playerRef);
-
-    if (existingSnap.exists()) {
-      const record = existingSnap.val() as Record<string, unknown>;
-      await update(playerRef, {
-        email,
-        accountEmail: email,
-        authProvider: 'apple',
-        appleUid,
-        deviceInfo,
-        lastDeviceSummary,
-        lastLoginAt: now,
-        updatedAt: now,
-      });
-
-      let userVal: Record<string, unknown> | null = null;
-      try {
-        await update(ref(db, `users/${safePlayerId}`), {
-          playerId: safePlayerId,
-          appleUid,
-          email,
-          deviceInfo,
-          lastDeviceSummary,
-          lastLoginAt: now,
-          updatedAt: now,
-        });
-        const userSnap = await get(ref(db, `users/${safePlayerId}`));
-        if (userSnap.exists()) {
-          userVal = userSnap.val() as Record<string, unknown> | null;
-        }
-      } catch {
-        // Ignore if /users is restricted by RTDB rules
-      }
-
-      let appleUserVal: Record<string, unknown> | null = null;
-      if (appleUid && appleUid !== safePlayerId) {
-        try {
-          await update(ref(db, `users/${appleUid}`), {
-            playerId: safePlayerId,
-            appleUid,
-            email,
-            deviceInfo,
-            lastDeviceSummary,
-            lastLoginAt: now,
-            updatedAt: now,
-          });
-          const aSnap = await get(ref(db, `users/${appleUid}`));
-          if (aSnap.exists()) {
-            appleUserVal = aSnap.val() as Record<string, unknown> | null;
-          }
-        } catch {
-          // Ignore if /users is restricted by RTDB rules
-        }
-      }
-
-      const isPremium =
-        normalizePremiumStatus(record, userVal) ||
-        normalizePremiumStatus(null, appleUserVal);
-      const bankName =
-        typeof record.bankName === 'string' && record.bankName
-          ? record.bankName
-          : params.initialState.bankName;
-      const founderName =
-        typeof record.founderName === 'string' && record.founderName
-          ? record.founderName
-          : appleDisplayName || params.initialState.founderName;
-
-      return {
-        ok: true,
-        isNewAccount: false,
-        session: {
-          email,
-          playerId: safePlayerId,
-          bankName,
-          founderName,
-          loggedInAt: now,
-          isPremium,
-          authProvider: 'apple',
-          appleUid,
-        },
-        remotePlayer: {
-          ...(record as unknown as PlayerSavedPayload),
-          deviceInfo,
-          lastDeviceSummary,
-          isPremium,
-          authProvider: 'apple',
-          appleUid,
-        },
-      };
-    }
-
-    const seededState: GameState =
-      appleDisplayName &&
-      params.initialState.founderName === 'Kurucu Genel Müdür'
-        ? { ...params.initialState, founderName: appleDisplayName }
-        : params.initialState;
-
-    const setupInfo = buildSetupInfoPayload(email, safePlayerId, seededState, now);
-    const playerPayload = buildPlayerSyncPayload(
-      safePlayerId,
-      seededState,
-      now,
-      email
-    );
-
-    await set(playerRef, {
-      ...playerPayload,
-      setupInfo,
-      deviceInfo,
-      lastDeviceSummary,
-      consentAccepted: true,
-      consentAcceptedAt: now,
-      accountCreatedAt: now,
-      isBanned: false,
-      isPremium: false,
-      authProvider: 'apple',
-      appleUid,
-    });
-
-    for (const targetUid of Array.from(new Set([safePlayerId, appleUid]))) {
-      try {
-        await update(ref(db, `users/${targetUid}`), {
-          playerId: safePlayerId,
-          appleUid,
-          email,
-          bankName: seededState.bankName,
-          founderName: seededState.founderName,
-          deviceInfo,
-          lastDeviceSummary,
-          consentAccepted: true,
-          consentAcceptedAt: now,
-          authProvider: 'apple',
-          isPremium: false,
-          accountCreatedAt: now,
-          updatedAt: now,
-        });
-      } catch {
-        // Ignore if /users is restricted by RTDB rules
-      }
-    }
-
-    return {
-      ok: true,
-      isNewAccount: true,
-      session: {
-        email,
-        playerId: safePlayerId,
-        bankName: seededState.bankName,
-        founderName: seededState.founderName,
-        loggedInAt: now,
-        isPremium: false,
-        authProvider: 'apple',
-        appleUid,
-      },
-      remotePlayer: null,
-    };
+    return await finalizeGoogleUserCredential(cred, params.initialState);
   } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : '';
+
+    if (
+      (code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment') &&
+      !isInsideIframe()
+    ) {
+      try {
+        await signInWithRedirect(auth, provider);
+        return {
+          ok: false,
+          redirecting: true,
+          error: 'Google giriş sayfasına yönlendiriliyorsunuz...',
+        };
+      } catch (redirectErr) {
+        return {
+          ok: false,
+          error: mapGoogleAuthError(redirectErr),
+        };
+      }
+    }
+
     return {
       ok: false,
-      error: mapAppleAuthError(err),
+      error: mapGoogleAuthError(err),
     };
   }
 }
@@ -2424,7 +2292,7 @@ export async function verifyVipAccessCodeAndActivate(params: {
 }): Promise<{ ok: true; syncedToDb: boolean } | { ok: false; error: string }> {
   const cleanCode = params.code.trim();
   if (!cleanCode) {
-    return { ok: false, error: 'Lütfen VIP erişim kodunu girin.' };
+    return { ok: false, error: 'Lütfen güvenlik kodunu girin.' };
   }
 
   try {
@@ -2440,9 +2308,7 @@ export async function verifyVipAccessCodeAndActivate(params: {
     if (!res.ok || !body.ok) {
       return {
         ok: false,
-        error:
-          body.error ??
-          'Geçersiz erişim kodu. Admin onayı veya geçerli bir VIP kodu gereklidir.',
+        error: body.error ?? 'Geçersiz güvenlik kodu.',
       };
     }
   } catch {

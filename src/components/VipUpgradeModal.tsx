@@ -309,7 +309,7 @@ export function VipUpgradeModal({
 
                     <div className="flex items-center justify-between gap-2 rounded-lg bg-[#111A2E] border border-white/10 px-3 py-2">
                       <div className="min-w-0">
-                        <div className="text-[10px] text-slate-400">Açıklama Kodu (Zorunlu)</div>
+                        <div className="text-[10px] text-slate-400">Güvenlik Kodu (Zorunlu)</div>
                         <div className="font-mono font-bold text-amber-300 text-xs">{playerId}</div>
                       </div>
                       <button
@@ -357,7 +357,7 @@ export function VipUpgradeModal({
                       Google Play Faturalandırma
                     </div>
                     <p className="text-[11px] text-slate-300 leading-relaxed">
-                      Android ve Google Play sürümünde VIP paket satın alımları doğrudan Google Play Faturalandırma sistemi üzerinden güvence altına alınır. Satın alma sonrası oyuncu kodunuz (<span className="font-mono text-white font-bold">{playerId}</span>) ile eşleştirilir.
+                      Android ve Google Play sürümünde VIP paket satın alımları doğrudan Google Play Faturalandırma sistemi üzerinden güvence altına alınır. Satın alma sonrası güvenlik kodunuz (<span className="font-mono text-white font-bold">{playerId}</span>) ile eşleştirilir.
                     </p>
                   </div>
                 )}
@@ -422,7 +422,7 @@ export function VipUpgradeModal({
               <div className="rounded-xl border border-white/10 bg-[#0B1222] px-3 py-2 flex items-start gap-2 text-[11px] text-slate-400">
                 <ShieldCheck className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
                 <span>
-                  Ödemeniz doğrulandıktan sonra VIP tüm cihazlarınızda otomatik açılır. Bu pencerede promosyon veya erişim kodu kullanılmaz.
+                  Ödemeniz doğrulandıktan sonra VIP tüm cihazlarınızda otomatik açılır.
                 </span>
               </div>
             </>

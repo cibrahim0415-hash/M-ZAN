@@ -109,9 +109,7 @@ export function SettingsDesk({
   const providerLabel =
     accountSession?.authProvider === 'google'
       ? 'Google Hesabı'
-      : accountSession?.authProvider === 'apple'
-        ? 'iCloud / Apple'
-        : 'E-posta & Şifre';
+      : 'E-posta & Şifre';
 
   return (
     <section

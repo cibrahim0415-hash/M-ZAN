@@ -96,12 +96,12 @@ import type {
 } from './game/types';
 import {
   changeAccountPassword,
+  completeGoogleRedirectLogin,
   DEFAULT_LIVE_CONFIG,
   deletePlayerAccount,
   emailToPlayerId,
   fetchRemotePlayerState,
   loginEmailAccount,
-  loginWithAppleAccount,
   loginWithGoogleAccount,
   logoutFirebaseAuth,
   parseResetParamsFromSearch,
@@ -285,7 +285,6 @@ export default function App() {
   const [passwordInput, setPasswordInput] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
-  const [appleLoading, setAppleLoading] = useState(false);
   const [resetLoading, setResetLoading] = useState(false);
   const [consentAccepted, setConsentAccepted] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -1493,17 +1492,11 @@ export default function App() {
       currentPassword: string,
       newPassword: string
     ): Promise<{ ok: boolean; message: string }> => {
-      if (
-        !accountSession ||
-        accountSession.authProvider === 'google' ||
-        accountSession.authProvider === 'apple'
-      ) {
+      if (!accountSession || accountSession.authProvider === 'google') {
         return {
           ok: false,
           message:
-            accountSession?.authProvider === 'apple'
-              ? 'Apple / iCloud ile giriş yapılan hesaplarda şifre Apple ID üzerinden değiştirilir.'
-              : 'Google ile giriş yapılan hesaplarda şifre Google hesabı üzerinden değiştirilir.',
+            'Google ile giriş yapılan hesaplarda şifre Google hesabı üzerinden değiştirilir.',
         };
       }
       const res = await changeAccountPassword({
@@ -1537,11 +1530,16 @@ export default function App() {
     );
 
     const res = await loginWithGoogleAccount({ initialState: initialBank });
-    setGoogleLoading(false);
     if (!res.ok) {
-      setAuthError(res.error);
+      if (res.redirecting) {
+        setAuthNotice(res.error);
+      } else {
+        setGoogleLoading(false);
+        setAuthError(res.error);
+      }
       return;
     }
+    setGoogleLoading(false);
 
     const remoteIsVip = Boolean(
       res.session.isPremium || res.remotePlayer?.isPremium
@@ -1620,20 +1618,10 @@ export default function App() {
     fetchLiveMarket,
   ]);
 
-  const handleAppleLogin = useCallback(async () => {
-    if (
-      liveConfig.maintenanceMode ||
-      banInfo.isBanned ||
-      authLoading ||
-      googleLoading ||
-      appleLoading
-    ) {
-      return;
-    }
-    setAuthError(null);
-    setAuthNotice(null);
-    setAppleLoading(true);
-
+  // Complete Google Sign-In when returning from mobile redirect flow
+  useEffect(() => {
+    if (isStandaloneOfflineHtml() || accountSession) return;
+    let active = true;
     const initialBank = applyLiveGameConfigToState(
       createInitialState(
         true,
@@ -1644,91 +1632,64 @@ export default function App() {
       ),
       liveConfig
     );
-
-    const res = await loginWithAppleAccount({ initialState: initialBank });
-    setAppleLoading(false);
-    if (!res.ok) {
-      setAuthError(res.error);
-      return;
-    }
-
-    const remoteIsVip = Boolean(
-      res.session.isPremium || res.remotePlayer?.isPremium
-    );
-    const updatedSession: AuthAccountSession = {
-      ...res.session,
-      isPremium: remoteIsVip,
-    };
-    setIsPremium(remoteIsVip);
-    setAccountSession(updatedSession);
-    setPlayerCode(res.session.playerId);
-    setLastLoginAt(res.session.loggedInAt);
-    setEmailInput('');
-    setPasswordInput('');
-    try {
-      window.localStorage.setItem(
-        LS_AUTH_SESSION_KEY,
-        JSON.stringify(updatedSession)
+    void completeGoogleRedirectLogin({ initialState: initialBank }).then((res) => {
+      if (!active || !res) return;
+      if (!res.ok) {
+        setAuthError(res.error);
+        return;
+      }
+      const remoteIsVip = Boolean(
+        res.session.isPremium || res.remotePlayer?.isPremium
       );
-      window.localStorage.setItem(LS_PLAYER_CODE_KEY, res.session.playerId);
-    } catch {
-      // Ignore storage errors
-    }
-
-    if (res.remotePlayer?.gameState) {
-      const restored = applyLiveGameConfigToState(
-        ensureGovernanceDefaults({
-          ...res.remotePlayer.gameState,
-          status: 'playing',
-        }),
-        liveConfig
-      );
-      localUpdatedAtRef.current = res.remotePlayer.updatedAt || Date.now();
+      const updatedSession: AuthAccountSession = {
+        ...res.session,
+        isPremium: remoteIsVip,
+      };
+      setIsPremium(remoteIsVip);
+      setAccountSession(updatedSession);
+      setPlayerCode(res.session.playerId);
+      setLastLoginAt(res.session.loggedInAt);
+      try {
+        window.localStorage.setItem(
+          LS_AUTH_SESSION_KEY,
+          JSON.stringify(updatedSession)
+        );
+        window.localStorage.setItem(LS_PLAYER_CODE_KEY, res.session.playerId);
+      } catch {
+        // Ignore storage errors
+      }
+      if (res.remotePlayer?.gameState) {
+        const restored = applyLiveGameConfigToState(
+          ensureGovernanceDefaults({
+            ...res.remotePlayer.gameState,
+            status: 'playing',
+          }),
+          liveConfig
+        );
+        localUpdatedAtRef.current = res.remotePlayer.updatedAt || Date.now();
+        soundFX.playTurn();
+        setActiveTab('customers');
+        setState(restored);
+        void fetchLiveMarket();
+        return;
+      }
+      setBankNameInput(res.session.bankName);
+      setFounderNameInput(res.session.founderName);
       soundFX.playTurn();
       setActiveTab('customers');
-      setState(restored);
-      void fetchLiveMarket();
-      return;
-    }
-
-    setBankNameInput(res.session.bankName);
-    setFounderNameInput(res.session.founderName);
-    const nextState: GameState =
-      res.session.founderName !== initialBank.founderName
-        ? { ...initialBank, founderName: res.session.founderName }
-        : initialBank;
-    soundFX.playTurn();
-    setActiveTab('customers');
-    setState(nextState);
-    if (res.isNewAccount) {
-      const nextCycle = normalizeOpeningCycle(openingCycle + 1);
-      setOpeningCycle(nextCycle);
-      try {
-        window.localStorage.setItem(LS_CYCLE_KEY, String(nextCycle));
-      } catch {
-        // Ignore storage error
-      }
-    } else {
-      void syncPlayerProgressToRtdb(
-        res.session.playerId,
-        nextState,
-        res.session.loggedInAt,
-        res.session.email
+      setState(
+        res.session.founderName !== initialBank.founderName
+          ? { ...initialBank, founderName: res.session.founderName }
+          : initialBank
       );
-    }
-    void fetchLiveMarket();
-  }, [
-    liveConfig,
-    banInfo.isBanned,
-    authLoading,
-    googleLoading,
-    appleLoading,
-    bankNameInput,
-    founderNameInput,
-    partnerIds,
-    openingCycle,
-    fetchLiveMarket,
-  ]);
+      void fetchLiveMarket();
+    });
+    return () => {
+      active = false;
+    };
+    // Run only once on mount to capture any returning OAuth redirect result
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleLogoutAccount = useCallback(() => {
     void logoutFirebaseAuth();
@@ -2414,7 +2375,6 @@ export default function App() {
           passwordInput={passwordInput}
           authLoading={authLoading}
           googleLoading={googleLoading}
-          appleLoading={appleLoading}
           resetLoading={resetLoading}
           consentAccepted={consentAccepted}
           authError={authError}
@@ -2442,7 +2402,6 @@ export default function App() {
           onToggleServer={() => setServerEnabled((prev) => !prev)}
           onSubmitAuthAndStart={() => void handleSubmitAuthAndStart()}
           onGoogleLogin={() => void handleGoogleLogin()}
-          onAppleLogin={() => void handleAppleLogin()}
           onLogoutAccount={handleLogoutAccount}
           onOpenGuide={() => setShowGuide(true)}
           onOpenTour={() => setShowTour(true)}
